@@ -7,7 +7,10 @@ function museum101(url,title,lines,artist,accession){
  const stop=clean.findIndex(s=>/^(?:related (?:artworks|objects|works)|more by this artist|other works|installation views|exhibition history|explore further|other artists|related content|you may also like)/i.test(s))
  const a=stop<0?clean:clean.slice(0,stop)
  if(host==='www.nationalgallery.org.uk'){
-  const index=a.indexOf('Inventory number'),i=a.indexOf('Location',index+2)
+  // London navigation may mention related works before the catalogue.
+  // Require one inventory block and the exact accession immediately before Location.
+  const a=clean,index=a.indexOf('Inventory number'),i=index+2
+  if(a.lastIndexOf('Inventory number')!==index||a[i]!=='Location')return
   if(index<0||a[index+1]!==accession||i<0||i-index>6)return
   if(a[i+1]==='Not on display')return [-1,'']
   if(/^Room \d+[A-Z]?$/.test(a[i+1]))return [1,a[i+1]]
@@ -31,7 +34,6 @@ let fresh=0,attempts=0
 for(const line of fs.readFileSync('pages102','utf8').split('\n').filter(Boolean)){
  const [k,t,u,title,lines,name,acc]=JSON.parse(line)
  attempts++
- if(u.includes('nationalgallery')&&!museum101(u,title,lines,name,acc)){const i=lines.indexOf('Inventory number');console.log('NG',k,i,lines.indexOf(acc),lines.indexOf('Location'),title.toLowerCase().includes(name.toLowerCase()),JSON.stringify(lines.slice(Math.max(i,0),Math.max(i,0)+7).map(s=>s.slice(0,36))))}
  const result=museum101(u,title,lines,name,acc)
  if(result&&t>(rows[k]?.[0]||0)){rows[k]=[t,...result];fresh++}
 }

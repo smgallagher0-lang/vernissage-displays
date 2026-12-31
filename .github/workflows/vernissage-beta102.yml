@@ -22,7 +22,7 @@ jobs:
         with:
           persist-credentials: false
           ref: main
-      - name: Read object pages and report unmatched inventory fields
+      - name: Check London on push and all museums on schedule
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y python3-lxml

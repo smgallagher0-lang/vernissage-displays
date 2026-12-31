@@ -20,6 +20,8 @@ def parse(raw):
  lines=[' '.join(s.split()) for s in a[0].text_content().splitlines() if s.strip()]
  return title+' '+' '.join(lines[:20]),lines
 def run(host):
+ import os
+ if os.environ.get('GITHUB_EVENT_NAME')=='push' and host!='www.nationalgallery.org.uk':return
  rp=robots.RobotFileParser()
  try:rp.parse(fetch('https://'+host+'/robots.txt')[0].decode().splitlines())
  except Exception as e:
