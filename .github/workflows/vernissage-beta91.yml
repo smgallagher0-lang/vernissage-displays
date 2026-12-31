@@ -1,0 +1,195 @@
+name: Vernissage worldwide checks 91
+on:
+  schedule:
+    - cron: '21 5 * * *'
+      timezone: 'Europe/London'
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/vernissage-beta91.yml']
+permissions:
+  contents: write
+concurrency:
+  group: world91
+  cancel-in-progress: false
+jobs:
+  check:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          ref: main
+      - name: Install museum page and floor plan readers
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq python3-lxml poppler-utils
+      - name: Read public museum datasets
+        run: |
+          git clone --depth 1 --filter=blob:none --no-checkout https://github.com/NationalGalleryOfArt/opendata.git nga && git -C nga checkout HEAD -- data/locations.csv data/objects.csv || echo NGA-unavailable
+          git clone --depth 1 --filter=blob:none --no-checkout https://github.com/MuseumofModernArt/collection.git moma && git -C moma checkout HEAD -- .gitattributes Artworks.csv && git -C moma lfs pull --include=Artworks.csv && git -C moma lfs checkout Artworks.csv || echo MoMA-unavailable
+          if head -c 60 moma/Artworks.csv | grep -q git-lfs; then curl -fsSL --max-time 100 https://media.githubusercontent.com/media/MuseumofModernArt/collection/main/Artworks.csv -o moma/Artworks.csv; fi
+          git clone --depth 1 --filter=blob:none --no-checkout https://github.com/metmuseum/openaccess.git met && git -C met checkout HEAD -- .gitattributes MetObjects.csv && git -C met lfs pull --include=MetObjects.csv || echo Met-unavailable
+          if ! test -s met/MetObjects.csv || head -c 60 met/MetObjects.csv | grep -q git-lfs; then mkdir -p met; curl -fsSL --max-time 150 https://media.githubusercontent.com/media/metmuseum/openaccess/master/MetObjects.csv -o met/MetObjects.csv || true; fi
+      - name: Match verified public objects
+        run: |
+          /usr/bin/python3 - <<'PY'
+          """Review candidates only. Never writes the app's displays.json."""
+          import json, re, unicodedata, time, datetime
+          from pathlib import Path
+          from urllib.parse import urlsplit
+          from urllib import robotparser,request,error
+          from concurrent.futures import ThreadPoolExecutor
+          from lxml import html
+          from collections import defaultdict
+          agent='VernissageDisplayCheck'
+          class SameHost(request.HTTPRedirectHandler):
+           def redirect_request(self,req,fp,code,msg,headers,url):
+            if urlsplit(url).scheme!='https' or urlsplit(url).netloc!=urlsplit(req.full_url).netloc:raise ValueError('redirect')
+            return super().redirect_request(req,fp,code,msg,headers,url)
+          opener=request.build_opener(SameHost)
+          def get(url,limit):
+           with opener.open(request.Request(url,headers={'User-Agent':agent+' (+https://github.com/smgallagher0-lang/vernissage-displays)'}),timeout=12) as r:
+            if r.status!=200:raise ValueError('http')
+            return r.headers.get_content_type(),r.read(limit)
+          def norm(t):
+           return ' '.join(re.findall('[a-z0-9]+',unicodedata.normalize('NFKD',t.lower()).encode('ascii','ignore').decode()))
+          import subprocess
+          def classify(row,body):
+           doc=html.fromstring(body.decode('utf8','replace'))
+           title=' '.join(doc.xpath('//title//text()|//h1//text()'))
+           for el in doc.xpath('//script|//noscript|//footer|//style|//nav|//aside|//*[@hidden]'):el.drop_tree()
+           root=(doc.xpath('//main') or [doc])[0]
+           txt=' '.join(' '.join(root.itertext()).split())
+           txt=re.split(r'Other works|Related works|Related art|More by this artist|You may also like|In the collection by|Installation views|Explore further',txt,flags=re.I)[0][:4500]
+           host=urlsplit(row['source']).hostname
+           surname=norm(row['artist'].split()[-1])
+           if not surname or surname not in norm(title+' '+txt[:1600]).split():return 'artist'
+           if host=='collections.louvre.fr':
+            if row['source'].split('/')[-1] not in body.decode(errors='ignore'):return 'identifier'
+            m=re.search(r'(?:Actuellement visible au Louvre|Currently on display at the Musée du Louvre) Salle (\d+)',txt,re.I)
+            if m:row['room']=m[1];return 'yes'
+            if re.search(r'(?:Current location|Localisation actuelle|Emplacement actuel) (?:non exposé|not on display)',txt,re.I):return 'no'
+            return 'unknown'
+           if not norm(row['title']) or (' '+norm(row['title'])+' ') not in (' '+norm(title)+' '):return 'title'
+           if re.search(r'\b(?:formerly|previously|was|will be|no longer|may be|last) (?:on view|on display)|by appointment|on loan',txt,re.I):return 'unknown'
+           if re.search(r'\b(?:not (?:currently )?on (?:view|display)|currently off view)\b',txt,re.I):return 'no'
+           if re.search(r'\b(?:on view on floor|on display in room|on view gallery|on display in [0-9]+[.]|On view Modern and Contemporary Art|currently on (?:display|view) (?:at|in))\b',txt,re.I):return 'yes'
+           if host=='www.museothyssen.org' and re.search(r'Room \d+ Level \d+',txt):return 'yes'
+           return 'unknown'
+          def check(rows):
+           groups=defaultdict(list)
+           for r in rows:
+            for kind in ('source','image'):
+             r[kind+'_fetch']='pending' if r.get(kind) else 'not targeted'
+            r.update(display_result='unknown',image_result='unknown' if r.get('image') else 'not checked')
+           for row in rows:
+            for kind in ['source','image']:
+             u=row.get(kind)
+             if u and u.startswith('https://'):groups[urlsplit(u).netloc].append((row,kind,u))
+           start=time.monotonic()
+           def run(group):
+            host,jobs=group
+            def stop(reason):
+             for r,k,_ in jobs:
+              if r[k+'_fetch']=='pending':r[k+'_fetch']=reason
+            rp=robotparser.RobotFileParser()
+            try:rp.parse(get('https://'+host+'/robots.txt',512000)[1].decode(errors='replace').splitlines())
+            except error.HTTPError as e:
+             if e.code in (404,410):rp.parse([])
+             else:return stop('robots HTTP '+str(e.code))
+            except Exception as e:return stop('robots '+type(e).__name__)
+
+            failures=0
+            for r,kind,u in jobs:
+             if failures>=3:return stop('host errors')
+             if time.monotonic()-start>1400:return stop('time budget')
+             if not rp.can_fetch(agent,u):
+              r[kind+'_fetch']='robots disallow'
+              continue
+             time.sleep(max(2,rp.crawl_delay(agent) or 0))
+             try:
+              mime,data=get(u,128 if kind=='image' else 3000000)
+              r[kind+'_fetch']='received'
+              if kind=='image':r['image_result']='image header' if image(mime,data) else 'inspect response'
+              elif mime=='text/html':r['display_result']=classify(r,data)
+              else:r[kind+'_fetch']='unexpected content'
+              failures=0
+             except error.HTTPError as e:
+              r[kind+'_fetch']='HTTP '+str(e.code)
+              if e.code in (401,403,429):return stop('paused after HTTP '+str(e.code))
+              failures+=1
+             except Exception as e:
+              r[kind+'_fetch']=type(e).__name__
+              failures+=1
+           with ThreadPoolExecutor(10) as pool:list(pool.map(run,groups.items()))
+           return {'checked_utc':datetime.datetime.now(datetime.timezone.utc).isoformat(),'reviews':rows}
+
+          import base64,zlib
+          data=json.loads(zlib.decompress(base64.b64decode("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")))
+          import csv
+          def bulk91(name,targets):
+           path,fields={
+           'nga':('nga/data/objects.csv','objectid title attribution locationid accessionnum'),
+           'moma':('moma/Artworks.csv','objectid title artist onview accessionnumber'),
+           'met':('met/MetObjects.csv','object_id title artist_display_name gallery_number object_number')}[name]
+           locations={}
+           if name=='nga':
+            with open('nga/data/locations.csv',encoding='utf-8-sig') as f:locations={v['locationid']:v['description'] for v in csv.DictReader(f)}
+           with open(path,encoding='utf-8-sig',newline='') as f:
+            it=csv.reader(f)
+            header=[x.lower().replace(' ','_')for x in next(it)]
+            idx=[header.index(x) for x in fields.split()]
+            for row in it:
+             if not row or row[idx[0]] not in targets:continue
+             oid,title,artist,place,accession=[row[i]for i in idx]
+             r=targets[oid]
+             if [norm(title),norm(artist),accession]!=r['identity']:continue
+             place=place.strip('" ')
+             if name=='nga':place=locations.get(place,'')
+             if not place:continue
+             if name=='nga' and not re.search(r'\b(?:Gal|Gallery)\s+\d',place,re.I):continue
+             if name=='moma' and not re.search(r'^MoMA, Floor ',place):continue
+             if name=='met' and not re.fullmatch('[0-9]{1,4}[A-Za-z]?',place):continue
+             r['display_result']='yes'
+             if place==r['original']:r['room']=r['confirmed']
+             elif name=='met':r['room']='Gallery '+place
+          def update(data):
+           csv.field_size_limit(5000000)
+           web=[v for v in data.values() if 'identity' not in v]
+           with ThreadPoolExecutor(2) as pool:
+            done=pool.submit(check,web)
+            for name in ('nga','met','moma'):
+             subset={v['oid']:v for v in data.values() if v.get('dataset')==name}
+             try:bulk91(name,subset)
+             except Exception as e:print(name,type(e).__name__)
+            done.result()
+           path=Path('beta91.json');now=int(time.time())
+           prior=json.loads(path.read_text())['rows'] if path.exists() else {}
+           rows={};fresh=0
+           for k,v in data.items():
+            s=v.get('display_result')
+            if s in ('yes','no'):
+             room=v.get('room','') if s=='yes' else ''
+             if room.isdigit():room='Room '+room
+             rows[k]=[now,1 if s=='yes' else -1,room]
+             fresh+=1
+            elif k in prior and 0<=now-prior[k][0]<90*86400:rows[k]=prior[k]
+           print('Eligible',len(data),'refreshed',fresh,'retained',len(rows)-fresh)
+           if not fresh:raise ValueError('No fresh results')
+           path.write_text(json.dumps(dict(version=91,time=now,rows=rows),separators=(',',':')))
+          update(data)
+          PY
+      - name: Publish only beta91.json
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          file=beta91.json
+          args=()
+          if git cat-file -e "HEAD:$file" 2>/dev/null; then
+            args+=(-f "sha=$(git rev-parse "HEAD:$file")")
+          fi
+          gh api --silent --method PUT "repos/$GITHUB_REPOSITORY/contents/$file" -f branch=main -f message="Refresh worldwide museum display records" -f "content=$(base64 -w0 "$file")" "${args[@]}"
