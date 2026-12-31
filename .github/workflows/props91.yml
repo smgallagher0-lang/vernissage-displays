@@ -1,0 +1,79 @@
+name: Independent museum research props91
+on:
+  push:
+    branches: [museum-research-91]
+    paths: ['.github/workflows/props91.yml']
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Assess public museum records
+        run: |
+          /usr/bin/python3 - <<'PY'
+          import json,base64,zlib
+          mode='wiki'
+          data=json.loads(zlib.decompress(base64.b64decode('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')))
+          import csv,json,re,unicodedata,time,sys,os
+          from urllib import request,parse,error
+          from pathlib import Path
+          def wiki():
+           ids=data
+           out={}
+           for i in range(0,len(ids),45):
+            batch=ids[i:i+45]
+            url='https://www.wikidata.org/w/api.php?'+parse.urlencode(dict(action='wbgetentities',ids='|'.join(batch),props='claims|labels',languages='en',format='json',maxlag=5))
+            for attempt in range(2):
+             try:
+              with request.urlopen(request.Request(url,headers={'User-Agent':'VernissageResearch/1.0 (+https://github.com/smgallagher0-lang/vernissage-displays)'}),timeout=25) as f:entities=json.load(f)['entities']
+              for q,x in entities.items():
+               row={'label':x.get('labels',{}).get('en',{}).get('value','')}
+               for p,claims in x.get('claims',{}).items():
+                for c in claims:
+                 v=c['mainsnak']
+                 if c.get('rank')=='deprecated' or 'datavalue' not in v:continue
+                 z=v['datavalue']['value']
+                 if p in ('P1630','P856','P31'):
+                  row.setdefault(p,[]).append(z.get('id') if isinstance(z,dict) else z)
+               out[q]=row
+              break
+             except Exception as e:
+              print(i,str(e)[:120],flush=True)
+              if getattr(e,'code',0) in (401,403,429):return out
+              time.sleep(7)
+            time.sleep(1.3)
+           return out
+          def clean(t):
+           return ' '.join(re.findall('[a-z0-9]+',unicodedata.normalize('NFKD',t.lower()).encode('ascii','ignore').decode()))
+          def bulk():
+           artists=set(clean(a.split()[-1]) for a in data if a)
+           out={}
+           for file,cols in [('nga/data/objects.csv','objectid title attribution locationid accessionnum beginyear'),('moma/Artworks.csv','objectid title artist onview accessionnumber date'),('met/MetObjects.csv','object_id title artist_display_name gallery_number object_number object_date object_wikidata_url')]:
+            if not Path(file).exists():continue
+            try:
+             fields=cols.split();rows=[]
+             with open(file,encoding='utf-8-sig',newline='') as f:
+              csv.field_size_limit(5000000)
+              it=csv.reader(f);head=[x.lower().replace(' ','_') for x in next(it)]
+              print(file,head[:30])
+              idx=[head.index(x) if x in head else -1 for x in fields]
+              for row in it:
+               if not row or idx[2]<0 or not artists.intersection(clean(row[idx[2]]).split()):continue
+               rows.append([row[n] if n>=0 else '' for n in idx])
+             out[file.split('/')[0]]=rows
+            except Exception as e:print(str(e)[:100])
+           if Path('nga/data/locations.csv').exists():
+            with open('nga/data/locations.csv',encoding='utf-8-sig') as f:out['loc']={v['locationid']:v['description'] for v in csv.DictReader(f)}
+           return out
+          result=wiki() if mode=='wiki' else bulk()
+          print(mode,len(data),len(result))
+          Path('props.json').write_text(json.dumps(result,separators=(',',':')))
+
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: props91
+          path: '*.json'
+          retention-days: 3
