@@ -18,9 +18,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           persist-credentials: false
+          ref: main
       - name: Install museum page and floor plan readers
         run: |
           sudo apt-get update -qq
@@ -214,9 +215,11 @@ jobs:
            path=Path('beta90.json')
            previous=json.loads(path.read_text()) if path.exists() else {}
            # Avoid repeating successful requests on same-day reruns.
+           import os
+           patch=os.getenv("GITHUB_EVENT_NAME")=="push" and 0<=time.time()-previous.get("time",0)<3600
            groups=defaultdict(list)
            for k,r in targets.items():
-            if 0<=time.time()-previous.get('rows',{}).get(k,[0])[0]<3600:
+            if patch and (urlsplit(r['source']).hostname not in ('www.uffizi.it','collections.louvre.fr') or k in previous['rows']):
              r['display_result']='retained'
              continue
             r['display_result']='unknown'
