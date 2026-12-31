@@ -7,7 +7,7 @@ class Direct(http.HTTPRedirectHandler):
 def fetch(u):
  with http.build_opener(Direct).open(http.Request(u,headers={'User-Agent':'Vernissage/1.0 (+https://github.com/smgallagher0-lang/vernissage-displays)'}),timeout=12) as r:
   age=int(r.headers.get('Age',0))
-  if r.status!=200 or not 0<=age<604800:raise ValueError()
+  if r.status!=200 or (not u.endswith("/robots.txt") and not 0<=age<604800):raise ValueError((r.status,age))
   return r.read(5000000),int(time.time())-age
 def parse(raw):
  d=html.fromstring(raw,parser=html.HTMLParser(encoding='utf-8'))

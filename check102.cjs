@@ -31,6 +31,7 @@ let fresh=0,attempts=0
 for(const line of fs.readFileSync('pages102','utf8').split('\n').filter(Boolean)){
  const [k,t,u,title,lines,name,acc]=JSON.parse(line)
  attempts++
+ if(u.includes('nationalgallery')&&!museum101(u,title,lines,name,acc)){const i=lines.indexOf('Inventory number');console.log('NG',k,i,lines.indexOf(acc),lines.indexOf('Location'),title.toLowerCase().includes(name.toLowerCase()),JSON.stringify(lines.slice(Math.max(i,0),Math.max(i,0)+7).map(s=>s.slice(0,36))))}
  const result=museum101(u,title,lines,name,acc)
  if(result&&t>(rows[k]?.[0]||0)){rows[k]=[t,...result];fresh++}
 }
