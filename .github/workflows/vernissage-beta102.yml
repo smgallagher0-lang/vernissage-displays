@@ -1,42 +1,8 @@
-name: Vernissage worldwide checks 102
-on:
-  schedule:
-    - cron: '47 6 * * *'
-      timezone: 'Europe/London'
-  workflow_dispatch:
-  push:
-    branches: [main]
-    paths: ['.github/workflows/vernissage-beta102.yml']
-permissions:
-  contents: write
-concurrency:
-  group: world102
-  cancel-in-progress: false
+name: Vernissage worldwide checks 102 (paused)
+on: workflow_dispatch
+permissions: {}
 jobs:
-  check:
-    if: github.ref == 'refs/heads/main'
+  paused:
     runs-on: ubuntu-latest
-    timeout-minutes: 40
     steps:
-      - uses: actions/checkout@v6
-        with:
-          persist-credentials: false
-          ref: main
-      - name: Check London on push and all museums on schedule
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y python3-lxml
-          /usr/bin/python3 read102.py
-          node check102.cjs
-      - name: Publish only beta102.json
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          file=beta102.json
-          args=()
-          if git cat-file -e "HEAD:$file" 2>/dev/null; then
-            args+=(-f "sha=$(git rev-parse "HEAD:$file")")
-          fi
-          gh api --silent --method PUT "repos/$GITHUB_REPOSITORY/contents/$file" -f branch=main -f message="Refresh additional museum display records" -f "content=$(base64 -w0 "$file")" "${args[@]}"
-
+      - run: echo "Museum checks suspended for permissions review"
