@@ -116,7 +116,7 @@ jobs:
           def bulk(rows):
            for domain in ['www.nga.gov','www.moma.org']:
             try:
-             wanted={re.search(r'(?:page\.|artworks/|works/)(\d+)',r['source'])[1]:r for r in rows if urlsplit(r['source']).hostname==domain}
+             wanted={re.search(r'(?:page\.|artworks/|works/)(\d+)',r['source'])[1]:r for r in rows if urlsplit(r['source']).hostname==domain and re.search(r'(?:page\.|artworks/|works/)(\d+)',r['source'])}
              if domain=='www.nga.gov':
               loc={v['locationid']:v['description'] for v in csvrows('nga/data/locations.csv')}
               for x in csvrows('nga/data/objects.csv'):
@@ -131,7 +131,7 @@ jobs:
            for r in rows:
             u=r['source']
             if urlsplit(u).hostname!=('www.metmuseum.org' if met else 'www.clevelandart.org'):continue
-            oid=u.rstrip('/').split('/')[-1]
+            oid=urlsplit(u).path.rstrip('/').split('/')[-1]
             try:
              time.sleep(1)
              x=json.loads(get(('https://collectionapi.metmuseum.org/public/collection/v1/objects/' if met else 'https://openaccess-api.clevelandart.org/api/artworks/')+oid,3000000)[1])
@@ -149,7 +149,7 @@ jobs:
             row.update(display_result='unknown',image_result='unknown' if row.get('image') else 'not checked')
            with ThreadPoolExecutor(4) as pool:
             jobs=[pool.submit(api,rows,True),pool.submit(api,rows,False),pool.submit(bulk,rows)]
-            result=check([dict(r) for r in rows])
+            result=check([{k:r[k] for k in ['artist','title','source','image']} for r in rows])
             for job in jobs:job.result()
            for r,x in zip(result['reviews'],rows):
             r.update({k:v for k,v in x.items() if k not in ['display_result','image_result']})
@@ -159,7 +159,7 @@ jobs:
            result['checked_utc']=datetime.datetime.now(datetime.timezone.utc).isoformat()
 
            from collections import Counter
-           result['summary']={field:dict(Counter(r[field] for r in rows)) for field in ['source_fetch','image_fetch','display_result','image_result']}
+           result['summary']={field:dict(Counter(r[field] for r in result['reviews'])) for field in ['source_fetch','image_fetch','display_result','image_result']}
            print(json.dumps(result['summary'],indent=2))
            Path('review83.json').write_text(json.dumps(result,ensure_ascii=False,indent=2))
 
@@ -204,7 +204,8 @@ jobs:
       - name: Read public museum datasets
         run: |
           git clone --depth 1 --filter=blob:none --no-checkout https://github.com/NationalGalleryOfArt/opendata.git nga && git -C nga checkout HEAD -- data/locations.csv data/objects.csv || echo NGA-unavailable
-          git clone --depth 1 --filter=blob:none --no-checkout https://github.com/MuseumofModernArt/collection.git moma && git -C moma checkout HEAD -- Artworks.csv || echo MoMA-unavailable
+          git clone --depth 1 --filter=blob:none --no-checkout https://github.com/MuseumofModernArt/collection.git moma && git -C moma checkout HEAD -- .gitattributes Artworks.csv && git -C moma lfs pull --include=Artworks.csv && git -C moma lfs checkout Artworks.csv || echo MoMA-unavailable
+          if head -c 60 moma/Artworks.csv | grep -q git-lfs; then curl -fsSL --max-time 100 https://media.githubusercontent.com/media/MuseumofModernArt/collection/main/Artworks.csv -o moma/Artworks.csv; fi
       - run: sudo apt-get update -qq && sudo apt-get install -y -qq python3-lxml
       - run: /usr/bin/python3 test_review83.py && /usr/bin/python3 review83.py
       - uses: actions/upload-artifact@v4
