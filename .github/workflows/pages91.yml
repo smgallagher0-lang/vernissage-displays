@@ -1,0 +1,154 @@
+name: Independent museum research pages91
+on:
+  push:
+    branches: [museum-research-91]
+    paths: ['.github/workflows/pages91.yml']
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq python3-lxml poppler-utils
+      - name: Assess public museum records
+        run: |
+          /usr/bin/python3 - <<'PY'
+          import json,base64,zlib
+          """Review candidates only. Never writes the app's displays.json."""
+          import json, re, unicodedata, time, datetime
+          from pathlib import Path
+          from urllib.parse import urlsplit
+          from urllib import robotparser,request,error
+          from concurrent.futures import ThreadPoolExecutor
+          from lxml import html
+          from collections import defaultdict
+          agent='VernissageDisplayCheck'
+          class SameHost(request.HTTPRedirectHandler):
+           def redirect_request(self,req,fp,code,msg,headers,url):
+            if urlsplit(url).scheme!='https' or urlsplit(url).netloc!=urlsplit(req.full_url).netloc:raise ValueError('redirect')
+            return super().redirect_request(req,fp,code,msg,headers,url)
+          opener=request.build_opener(SameHost)
+          def get(url,limit):
+           with opener.open(request.Request(url,headers={'User-Agent':agent+' (+https://github.com/smgallagher0-lang/vernissage-displays)'}),timeout=12) as r:
+            if r.status!=200:raise ValueError('http')
+            return r.headers.get_content_type(),r.read(limit)
+          def norm(t):
+           return ' '.join(re.findall('[a-z0-9]+',unicodedata.normalize('NFKD',t.lower()).encode('ascii','ignore').decode()))
+          import subprocess
+          away=''
+          def exclusions(rp):
+           global away
+           u='https://www.uffizi.it/en/notices/artworks-not-on-display'
+           try:
+            if not rp.can_fetch(agent,u):return
+            doc=html.fromstring(get(u,2000000)[1])
+            link=next(s for s in doc.xpath('//a/@href') if re.fullmatch(r'https://pdf[.]uffizi[.]it/[\w.-]*listaopere[\w.-]*[.]pdf',s))
+            date=re.search(r'(20\d\d)[._-](\d\d)[._-](\d\d)',link)
+            if not date or not 0<=(datetime.date.today()-datetime.date(*map(int,date.groups()))).days<=28:return
+            data=get(link,8000000)[1]
+            if data.startswith(b'%PDF'):
+             text=subprocess.run(['pdftotext','-','-'],input=data,capture_output=True,timeout=15,check=True).stdout.decode()
+             if 'temporarily not on display' in ' '.join(text.lower().split()):away=text
+           except Exception as e:print('Exclusions unavailable',type(e).__name__)
+          def classify(row,body):
+           doc=html.fromstring(body.decode('utf8','replace'))
+           title=' '.join(doc.xpath('//title//text()|//h1//text()'))
+           for el in doc.xpath('//script|//noscript|//footer|//style|//nav|//aside|//*[@hidden]'):el.drop_tree()
+           root=(doc.xpath('//main') or [doc])[0]
+           txt=' '.join(' '.join(root.itertext()).split())
+           txt=re.split(r'Other works|Related works|Related art|More by this artist|You may also like|In the collection by|Installation views|Explore further',txt,flags=re.I)[0][:4500]
+           host=urlsplit(row['source']).hostname
+           surname=norm(row['artist'].split()[-1])
+           if not surname or surname not in norm(title+' '+txt[:1600]).split():return 'artist'
+           if host in ('www.moma.org','www.metmuseum.org','www.nga.gov','www.clevelandart.org','www.artic.edu'):
+            if norm(row['title']) not in norm(title):return 'title'
+            section=txt[:1000]
+            m=re.search(r'\b(?:Not (?:currently )?on (?:view|display)|Currently off view|On view at The Met (?:Fifth Avenue|Cloisters) in Gallery [\w-]+|On view MoMA,? Floor [^,]+, [A-Za-z0-9]+|On view (?:East|West) Building[^.]{0,55}?Gallery [A-Z]?\d+|On view in Gallery [\w-]+|On view [0-9]{3}[A-Z]? )',section,re.I)
+            if not m:return 'unknown'
+            row['evidence']=m[0]
+            return 'no' if re.search('not |off view',m[0],re.I) else 'yes'
+           if host=='www.musee-orsay.fr' and re.search('(?:Niveau supérieur|Rez-de-chaussée), Salle [0-9]+',txt):return 'room lead'
+           if host=='collections.louvre.fr':
+            if row['source'].split('/')[-1] not in body.decode(errors='ignore'):return 'identifier'
+            m=re.search(r'(?:Actuellement visible au Louvre|Currently on display at the Musée du Louvre) Salle (\d+)',txt,re.I)
+            if m:row['room']=m[1];return 'yes'
+            if re.search(r'(?:Current location|Localisation actuelle|Emplacement actuel) (?:non exposé|not on display)',txt,re.I):return 'no'
+            return 'unknown'
+           if host=='www.uffizi.it':
+            if not away:return 'no exclusions'
+            inv=re.search(r'Inventory\s*(\d{4})\s*,?\s*no?[.°]?\s*(\d+)',txt)
+            m=re.search(r'Location ([A-Z])[.]?(\d+)\b',txt)
+            pitti=re.search(r'Inventory Pitti Objects of Art (1911) n[.]?\s*(\d+)',txt,re.I)
+            inv=inv or pitti
+            if not inv and '1890 nn. 1615, 3342' in txt and m and not re.search(r'\b(?:1615|3342)\b',away):row['room']=''.join(m.groups());return 'yes'
+            if not inv:return 'no inventory'
+            if re.search(r'\b'+inv[1]+r'[),\s]*no?[.°]?\s*'+inv[2]+r'\b',away,re.I):return 'no'
+            if not m:return 'no room'
+            if re.search(r'\b'+inv[2]+r'\b',away):return 'possible exclusion'
+            if re.search('not on display|on loan',txt,re.I):return 'unknown'
+            row['room']=''.join(m.groups());return 'yes'
+           if not norm(row['title']) or (' '+norm(row['title'])+' ') not in (' '+norm(title)+' '):return 'title'
+           if re.search(r'\b(?:formerly|previously|was|will be|no longer|may be|last) (?:on view|on display)|by appointment|on loan',txt,re.I):return 'unknown'
+           if re.search(r'\b(?:not (?:currently )?on (?:view|display)|currently off view)\b',txt,re.I):return 'no'
+           if re.search(r'\b(?:on view on floor|on display in room|on view gallery|on display in [0-9]+[.]|On view Modern and Contemporary Art|currently on (?:display|view) (?:at|in))\b',txt,re.I):return 'yes'
+           if host=='www.museothyssen.org' and re.search(r'Room \d+ Level \d+',txt):return 'yes'
+           return 'unknown'
+          def check(rows):
+           groups=defaultdict(list)
+           for r in rows:
+            for kind in ('source','image'):
+             r[kind+'_fetch']='pending' if r.get(kind) else 'not targeted'
+            r.update(display_result='unknown',image_result='unknown' if r.get('image') else 'not checked')
+           for row in rows:
+            for kind in ['source','image']:
+             u=row.get(kind)
+             if u and u.startswith('https://'):groups[urlsplit(u).netloc].append((row,kind,u))
+           start=time.monotonic()
+           def run(group):
+            host,jobs=group
+            def stop(reason):
+             for r,k,_ in jobs:
+              if r[k+'_fetch']=='pending':r[k+'_fetch']=reason
+            rp=robotparser.RobotFileParser()
+            try:rp.parse(get('https://'+host+'/robots.txt',512000)[1].decode(errors='replace').splitlines())
+            except error.HTTPError as e:
+             if e.code in (404,410):rp.parse([])
+             else:return stop('robots HTTP '+str(e.code))
+            except Exception as e:return stop('robots '+type(e).__name__)
+            if host=='www.uffizi.it':exclusions(rp)
+            failures=0
+            for r,kind,u in jobs:
+             if failures>=3:return stop('host errors')
+             if time.monotonic()-start>1400:return stop('time budget')
+             if not rp.can_fetch(agent,u):
+              r[kind+'_fetch']='robots disallow'
+              continue
+             time.sleep(max(1.25,rp.crawl_delay(agent) or 0))
+             try:
+              mime,data=get(u,128 if kind=='image' else 3000000)
+              r[kind+'_fetch']='received'
+              if kind=='image':r['image_result']='image header' if image(mime,data) else 'inspect response'
+              elif mime=='text/html':r['display_result']=classify(r,data)
+              else:r[kind+'_fetch']='unexpected content'
+              failures=0
+             except error.HTTPError as e:
+              r[kind+'_fetch']='HTTP '+str(e.code)
+              if e.code in (401,403,429):return stop('paused after HTTP '+str(e.code))
+              failures+=1
+             except Exception as e:
+              r[kind+'_fetch']=type(e).__name__
+              failures+=1
+           with ThreadPoolExecutor(10) as pool:list(pool.map(run,groups.items()))
+           return {'checked_utc':datetime.datetime.now(datetime.timezone.utc).isoformat(),'reviews':rows}
+
+          rows=json.loads(zlib.decompress(base64.b64decode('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')))
+          check(list(rows.values()))
+          Path('pages91.json').write_text(json.dumps(rows))
+
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pages91
+          path: '*.json'
+          retention-days: 3
